@@ -78,13 +78,19 @@ defmodule ExAws.S3Test do
         "x-amz-copy-source" => "/src-bucket/src-object",
         "x-amz-server-side-encryption-customer-algorithm" => "md5",
         "x-amz-copy-source-server-side-encryption-customer-algorithm" => "md5",
-        "x-amz-meta-foo" => "sqiggles"},
+        "x-amz-meta-foo" => "sqiggles",
+        "x-amz-tagging" => "foo=foo&bar=bar",
+        "x-amz-tagging-directive" => :REPLACE
+      },
       path: "dest-object", http_method: :put}
     assert expected == S3.put_object_copy("dest-bucket", "dest-object", "src-bucket", "src-object",
       source_encryption: [customer_algorithm: "md5"],
       acl: :public_read,
       destination_encryption: [customer_algorithm: "md5"],
-      meta: [foo: "sqiggles"])
+      meta: [foo: "sqiggles"],
+      tagging: "foo=foo&bar=bar",
+      tagging_directive: :REPLACE
+    )
   end
 
   test "#put_object_copy basic" do
@@ -215,6 +221,78 @@ defmodule ExAws.S3Test do
             {"X-Amz-Signature", _}] = headers
     assert {"X-Amz-Expires", expected_expire} ==
       List.keyfind(headers, "X-Amz-Expires", 0)
+  end
+
+  test "#get_object_tagging" do
+    bucket = "my-bucket"
+    object = "test.txt"
+
+    expected = %Operation.S3{
+      body: "",
+      bucket: bucket,
+      http_method: :get,
+      path: object,
+      resource: "tagging",
+      parser: &S3.Parsers.parse_object_tagging/1
+    }
+
+    assert expected == S3.get_object_tagging(bucket, object)
+  end
+
+  test "#put_object_tagging with empty tags" do
+    bucket = "my-bucket"
+    object = "test.txt"
+
+    expected = %Operation.S3{
+      body: ~S|<?xml version="1.0" encoding="UTF-8"?><Tagging><TagSet></TagSet></Tagging>|,
+      bucket: bucket,
+      http_method: :put,
+      path: object,
+      resource: "tagging",
+      headers: %{"content-md5" => "3z614bAllL7hKml2qps9rg=="}
+    }
+
+    assert expected == S3.put_object_tagging(bucket, object, [])
+  end
+
+  test "#put_object_tagging" do
+    bucket = "my-bucket"
+    object = "test.txt"
+
+    expected = %Operation.S3{
+      body:
+        ~S|<?xml version="1.0" encoding="UTF-8"?><Tagging><TagSet><Tag><Key>test</Key><Value>hello</Value></Tag></TagSet></Tagging>|,
+      bucket: bucket,
+      http_method: :put,
+      path: object,
+      resource: "tagging",
+      headers: %{"content-md5" => "1TCz8KGUQRyYv1eCE4bRFQ=="}
+    }
+
+    assert expected == S3.put_object_tagging(bucket, object, test: "hello")
+  end
+
+  test "#put_object_tagging w/ version_id" do
+    bucket = "my-bucket"
+    object = "test.txt"
+    version_id = "GOh7ob90QUq53H4Vd4aacioB6Nt.NoaU"
+
+    assert %Operation.S3{params: %{"versionId" => ^version_id}} =
+             S3.put_object_tagging(bucket, object, [test: "hello"], version_id: version_id)
+  end
+
+  test "#delete_object_tagging" do
+    bucket = "my-bucket"
+    object = "test.txt"
+
+    expected = %Operation.S3{
+      bucket: bucket,
+      http_method: :delete,
+      path: object,
+      resource: "tagging"
+    }
+
+    assert expected == S3.delete_object_tagging(bucket, object)
   end
 
   defp config(), do: ExAws.Config.new(:s3, [])

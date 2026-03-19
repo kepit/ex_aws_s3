@@ -88,6 +88,14 @@ defmodule ExAws.S3 do
 
   @type amz_meta_opts :: [{atom, binary} | {binary, binary}, ...]
 
+  @typedoc """
+  The hashing algorithms that both S3 and Erlang support.
+
+  https://docs.aws.amazon.com/AmazonS3/latest/userguide/checking-object-integrity.html
+  https://www.erlang.org/doc/man/crypto.html#type-hash_algorithm
+  """
+  @type hash_algorithm :: :sha | :sha256 | :md5
+
   ## Buckets
   #############
   @doc "List buckets"
@@ -377,6 +385,13 @@ defmodule ExAws.S3 do
     request(:delete, bucket, object, headers: opts |> Map.new)
   end
 
+  @doc "Remove the entire tag set from the specified object"
+  @spec delete_object_tagging(bucket :: binary, object :: binary, opts :: Keyword.t()) ::
+          ExAws.Operation.S3.t()
+  def delete_object_tagging(bucket, object, opts \\ []) do
+    request(:delete, bucket, object, resource: "tagging", headers: opts |> Map.new())
+  end
+
   @doc """
   Delete multiple objects within a bucket
 
@@ -548,6 +563,15 @@ defmodule ExAws.S3 do
     request(:get, bucket, object, resource: "torrent")
   end
 
+  @doc "Get object tagging"
+  @spec get_object_tagging(bucket :: binary, object :: binary, opts :: Keyword.t()) ::
+          ExAws.Operation.S3.t()
+  def get_object_tagging(bucket, object, opts \\ []) do
+    request(:get, bucket, object, [resource: "tagging", headers: opts |> Map.new()],
+      parser: &ExAws.S3.Parsers.parse_object_tagging/1
+    )
+  end
+
   @type head_object_opt ::
     {:encryption, customer_encryption_opts}
     | {:range, binary}
@@ -636,6 +660,7 @@ defmodule ExAws.S3 do
     | {:website_redirect_location, binary}
     | {:encryption, encryption_opts}
     | {:meta, amz_meta_opts}
+    | {:tagging, binary}
     | acl_opts
   ]
   @doc "Create an object within a bucket"
@@ -651,6 +676,87 @@ defmodule ExAws.S3 do
     headers = acl |> Map.new |> format_acl_headers
     request(:put, bucket, object, headers: headers, resource: "acl")
   end
+
+  @doc """
+  Add a set of tags to an existing object
+
+  ## Options
+
+  - `:version_id` - The versionId of the object that the tag-set will be added to.
+
+  """
+  @spec put_object_tagging(
+          bucket :: binary,
+          object :: binary,
+          tags :: Access.t(),
+          opts :: Keyword.t()
+        ) :: ExAws.Operation.S3.t()
+  def put_object_tagging(bucket, object, tags, opts \\ []) do
+    {version_id, opts} = Keyword.pop(opts, :version_id)
+
+    params =
+      if version_id do
+        %{"versionId" => version_id}
+      else
+        %{}
+      end
+
+    tags_xml =
+      Enum.map(tags, fn
+        {key, value} ->
+          ["<Tag><Key>", to_string(key), "</Key><Value>", to_string(value), "</Value></Tag>"]
+      end)
+
+    body = [
+      ~s(<?xml version="1.0" encoding="UTF-8"?>),
+      "<Tagging>",
+      "<TagSet>",
+      tags_xml,
+      "</TagSet>",
+      "</Tagging>"
+    ]
+
+    {ct, content_hash} = calculate_content_hash(body)
+
+    headers =
+      opts
+      |> Map.new()
+      |> Map.merge(%{ct => content_hash})
+
+    body_binary = body |> IO.iodata_to_binary()
+
+    request(:put, bucket, object,
+      resource: "tagging",
+      body: body_binary,
+      headers: headers,
+      params: params
+    )
+  end
+
+  @spec calculate_content_header(iodata()) :: map()
+  def calculate_content_header(content),
+    do: calculate_content_hash(content) |> pair_tuple_to_map()
+
+  @spec calculate_content_hash(iodata()) :: {binary(), binary()}
+  defp calculate_content_hash(content) do
+    alg = get_hash_config()
+    {hash_header(alg), :crypto.hash(alg, content) |> Base.encode64()}
+  end
+
+  @spec get_hash_config() :: hash_algorithm()
+  defp get_hash_config() do
+    Application.get_env(:ex_aws_s3, :content_hash_algorithm) || :md5
+  end
+
+  # Supported erlang hash algorithms:
+  # https://www.erlang.org/doc/man/crypto.html#type-hash_algorithm
+  @spec hash_header(hash_algorithm()) :: binary()
+  defp hash_header(:md5), do: "content-md5"
+  defp hash_header(:sha), do: "x-amz-checksum-sha1"
+  defp hash_header(alg) when is_atom(alg), do: "x-amz-checksum-#{to_string(alg)}"
+
+  @spec pair_tuple_to_map({term(), term()}) :: map()
+  defp pair_tuple_to_map(tuple), do: Map.new([tuple])
 
   @type pub_object_copy_opts :: [
     {:metadata_directive, :COPY | :REPLACE}
