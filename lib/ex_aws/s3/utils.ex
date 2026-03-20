@@ -20,6 +20,8 @@ defmodule ExAws.S3.Utils do
     |> format_and_take(@amz_headers)
     |> namespace("x-amz")
 
+    storage_class_headers = format_storage_class_headers(opts)
+
     acl_headers = format_acl_headers(opts)
 
     encryption_headers = opts
@@ -32,6 +34,7 @@ defmodule ExAws.S3.Utils do
 
     regular_headers
     |> Map.merge(amz_headers)
+    |> Map.merge(storage_class_headers)
     |> Map.merge(acl_headers)
     |> Map.merge(encryption_headers)
     |> Map.merge(meta)
@@ -64,6 +67,17 @@ defmodule ExAws.S3.Utils do
     |> Map.new
     |> format_and_take(param_list)
   end
+
+  def format_storage_class_headers(%{storage_class: storage_class}) do
+    formatted_storage_class =
+      storage_class
+      |> to_string()
+      |> String.upcase()
+
+    %{"x-amz-storage-class" => formatted_storage_class}
+  end
+
+  def format_storage_class_headers(_), do: %{}
 
   @acl_headers [:acl, :grant_read, :grant_write, :grant_read_acp, :grant_write_acp, :grant_full_control]
   def format_acl_headers(%{acl: canned_acl}) do

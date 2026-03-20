@@ -14,7 +14,7 @@ defmodule ExAws.S3Test do
         "content-encoding" => "application/json",
         "x-amz-acl" => "public-read",
         "x-amz-server-side-encryption" => "AES256",
-        "x-amz-storage-class" => "spicy",
+        "x-amz-storage-class" => "GLACIER_IR",
         "content-md5" => "asdf",
         "x-amz-meta-foo" => "sqiggles"},
       path: "object.json",
@@ -23,7 +23,7 @@ defmodule ExAws.S3Test do
 
     assert expected == S3.put_object("bucket", "object.json", "data",
       content_encoding: "application/json",
-      storage_class: "spicy",
+      storage_class: :glacier_ir,
       content_md5: "asdf",
       acl: :public_read,
       encryption: "AES256",
